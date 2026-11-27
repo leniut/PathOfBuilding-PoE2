@@ -1384,6 +1384,9 @@ function calcs.defence(env, actor)
 					source.basePerSlot[slot] = source.basePerSlot[slot] * 2
 				end
 			end
+			if breakdown and (source.name == "Armour" or source.name == "EnergyShield") then
+				breakdown[source.name].comparison = { gear = copyTable(source.basePerSlot) }
+			end
 			source.totalBase = modDB:Sum("BASE", nil, unpack(source.modsTotal))
 		end
 		for _, source in ipairs(resourceList) do
@@ -1443,7 +1446,16 @@ function calcs.defence(env, actor)
 		end
 		for _, res in ipairs(resourceList) do
 			if res.defence then
+				local comparison = breakdown and breakdown[res.name] and breakdown[res.name].comparison
+				if comparison then
+					-- The comparison view starts its global scaling from the post-conversion base.
+					comparison.base = res.globalBase
+					comparison.unscaledTotal = res.totalBase
+				end
 				for _, slot in pairs({"Helmet","Gloves","Boots","Body Armour","Weapon 2","Weapon 3"}) do
+					if comparison then
+						comparison.base = comparison.base + res.basePerSlot[slot]
+					end
 					local inc, more = calcLib.mods(modDB, { slotName = slot }, unpack(res.mods))
 					inc = inc + (res.modsInc and modDB:Sum("INC", { slotName = slot }, unpack(res.modsInc)) / 100 or 0)
 					output[res.name] = output[res.name] + res.basePerSlot[slot] * inc * more

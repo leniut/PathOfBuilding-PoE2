@@ -15,6 +15,8 @@ local buySimilar = LoadModule("Classes/CompareBuySimilar")
 local calcsHelpers = LoadModule("Classes/CompareCalcsHelpers")
 local buildListHelpers = LoadModule("Modules/BuildListHelpers")
 local itemSlotHelper = LoadModule("Modules/ItemSlotHelper")
+local defenceSummary = LoadModule("Classes/CompareDefenceSummary")
+local utf8 = require("lua-utf8")
 
 -- Node IDs below this value are normal passive tree nodes; IDs at or above are cluster jewel nodes
 local CLUSTER_NODE_OFFSET = 65536
@@ -57,6 +59,7 @@ local LAYOUT = {
 	summaryCol3Right = 580,
 	summaryCol4 = 600,
 	summaryHeaderHeight = 38,
+	defenceSummaryHeaderHeight = 74,
 
 	-- Items view
 	itemsCheckboxOffset = 78,
@@ -115,6 +118,11 @@ local function matchFlags(reqFlags, notFlags, flags)
 	return true
 end
 
+local DEFENCE_SUMMARIES = {
+	ARMOUR_SUMMARY = { stat = "Armour", title = "Armour Summary", color = colorCodes.ARMOUR },
+	ENERGY_SHIELD_SUMMARY = { stat = "EnergyShield", title = "Energy Shield Summary", color = colorCodes.ES },
+}
+
 ---@class CompareTab: ControlHost, Control
 local CompareTabClass = newClass("CompareTab", "ControlHost", "Control")
 
@@ -130,6 +138,10 @@ function CompareTabClass:CompareTab(primaryBuild)
 
 	-- Sub-view mode
 	self.compareViewMode = "SUMMARY"
+	self.defenceSummaryStates = { }
+	for mode in pairs(DEFENCE_SUMMARIES) do
+		self.defenceSummaryStates[mode] = { expanded = { }, contentHeight = 0 }
+	end
 
 	-- Scroll offset for scrollable views
 	self.scrollY = 0
@@ -184,8 +196,8 @@ end
 
 function CompareTabClass:InitControls()
 	-- Sub-tab buttons
-	local subTabs = { "Summary", "Tree", "Skills", "Items", "Calcs", "Config" }
-	local subTabModes = { "SUMMARY", "TREE", "SKILLS", "ITEMS", "CALCS", "CONFIG" }
+	local subTabs = { "Summary", "Armour Summary", "Energy Shield", "Tree", "Skills", "Items", "Calcs", "Config" }
+	local subTabModes = { "SUMMARY", "ARMOUR_SUMMARY", "ENERGY_SHIELD_SUMMARY", "TREE", "SKILLS", "ITEMS", "CALCS", "CONFIG" }
 
 	self.controls.subTabAnchor = new("Control"):Control(nil, { 0, 0, 0, 20 })
 	for i, tabName in ipairs(subTabs) do
@@ -194,7 +206,8 @@ function CompareTabClass:InitControls()
 		local anchor = i == 1
 			and {"TOPLEFT", self.controls.subTabAnchor, "TOPLEFT"}
 			or {"LEFT", self.controls[prevName], "RIGHT"}
-		self.controls["subTab" .. tabName] = new("ButtonControl"):ButtonControl(anchor, { i == 1 and 0 or 4, 0, 72, 20 }, tabName, function()
+		local tabWidth = DEFENCE_SUMMARIES[mode] and 112 or 72
+		self.controls["subTab" .. tabName] = new("ButtonControl"):ButtonControl(anchor, { i == 1 and 0 or 4, 0, tabWidth, 20 }, tabName, function()
 			-- Clear tree overlay compareSpec when leaving TREE mode
 			if self.compareViewMode == "TREE" and self.treeOverlayMode
 					and self.primaryBuild.treeTab and self.primaryBuild.treeTab.viewer then
@@ -1766,6 +1779,9 @@ function CompareTabClass:Draw(viewPort, inputEvents)
 		if mode == "SUMMARY" then
 			topReserve = LAYOUT.summaryHeaderHeight
 			contentHeight = self.summaryTotalContentHeight or 0
+		elseif self.defenceSummaryStates[mode] then
+			topReserve = LAYOUT.defenceSummaryHeaderHeight
+			contentHeight = self.defenceSummaryStates[mode].contentHeight
 		elseif mode == "CONFIG" then
 			topReserve = LAYOUT.configFixedHeaderHeight
 			contentHeight = self.configTotalContentHeight or 0
@@ -1885,6 +1901,8 @@ function CompareTabClass:Draw(viewPort, inputEvents)
 		-- Dispatch to sub-view (TREE already drawn above)
 		if self.compareViewMode == "SUMMARY" then
 			self:DrawSummary(contentVP, compareEntry)
+		elseif DEFENCE_SUMMARIES[self.compareViewMode] then
+			self:DrawDefenceSummary(contentVP, compareEntry, inputEvents)
 		elseif self.compareViewMode == "ITEMS" then
 			self:DrawItems(contentVP, compareEntry, inputEvents)
 		elseif self.compareViewMode == "SKILLS" then
@@ -2497,6 +2515,8 @@ function CompareTabClass:HandleScrollInput(contentVP, inputEvents)
 				elseif self.compareViewMode == "SUMMARY" and (self.summaryTotalContentHeight or 0) > 0 then
 					local scrollViewH = contentVP.height - LAYOUT.summaryHeaderHeight
 					maxScroll = m_max(self.summaryTotalContentHeight - scrollViewH, 0)
+				elseif self.defenceSummaryStates[self.compareViewMode] then
+					maxScroll = self.controls.viewScrollBar.offsetMax
 				elseif self.compareViewMode == "ITEMS" and (self.itemsTotalContentHeight or 0) > 0 then
 					local hBarReserve = self.controls.itemsHScrollBar.enabled and LAYOUT.itemsHScrollBarHeight or 0
 					local scrollViewH = contentVP.height - LAYOUT.itemsCheckboxOffset - hBarReserve
@@ -3394,6 +3414,172 @@ function CompareTabClass:DrawStatList(drawY, displayStats, primaryOutput, compar
 		end
 	end
 	return drawY
+end
+
+-- ============================================================
+-- DEFENCE SUMMARIES
+-- ============================================================
+local function formatDefenceValue(value, phase, withSign)
+	local rounded = m_floor(math.abs(value) * 100 + 0.5) / 100
+	local sign = rounded == 0 and "" or value < 0 and "-" or withSign and "+" or ""
+	local number = s_format("%.2f", rounded):gsub("0+$", ""):gsub("%.$", "")
+	local suffix = (phase == "inc" or phase == "more") and "%" or ""
+	return sign .. formatNumSep(number) .. suffix
+end
+
+local function defenceDeltaColor(delta)
+	return delta > 0 and colorCodes.POSITIVE or delta < 0 and colorCodes.NEGATIVE or "^7"
+end
+
+local function shortenDefenceLabel(label, size, width)
+	if DrawStringWidth(size, "VAR", label) <= width then
+		return label
+	end
+	local low, high = 0, utf8.len(label) or #label
+	while low < high do
+		local middle = m_floor((low + high + 1) / 2)
+		if DrawStringWidth(size, "VAR", utf8.sub(label, 1, middle) .. "...") <= width then
+			low = middle
+		else
+			high = middle - 1
+		end
+	end
+	return utf8.sub(label, 1, low) .. "..."
+end
+
+function CompareTabClass:DrawDefenceSummary(vp, compareEntry, inputEvents)
+	local mode = self.compareViewMode
+	local options = DEFENCE_SUMMARIES[mode]
+	local state = self.defenceSummaryStates[mode]
+	local primaryEnv = self.primaryBuild.calcsTab and self.primaryBuild.calcsTab.calcsEnv
+	local compareEnv = compareEntry.calcsTab and compareEntry.calcsTab.calcsEnv
+	if not primaryEnv or not primaryEnv.player or not compareEnv or not compareEnv.player then
+		state.contentHeight = 0
+		return
+	end
+	if state.primaryEnv ~= primaryEnv or state.compareEnv ~= compareEnv then
+		state.rows, state.primaryTotal, state.compareTotal = defenceSummary.BuildRows(
+			options.stat, self.primaryBuild, primaryEnv.player, compareEntry, compareEnv.player
+		)
+		state.primaryEnv, state.compareEnv = primaryEnv, compareEnv
+	end
+	local rows = state.rows
+	local headerHeight = LAYOUT.defenceSummaryHeaderHeight
+	local contentHeight = m_max(vp.height - headerHeight, 0)
+	if contentHeight == 0 then
+		state.contentHeight = 0
+		return
+	end
+
+	local expanded = state.expanded
+	local left, width = 10, vp.width - self.controls.viewScrollBar.width
+	local labelWidth = m_floor(width * 0.34)
+	local columnWidth = (width - labelWidth - 8) / 6
+	local cursorX, cursorY = GetCursorPos()
+	cursorX, cursorY = cursorX - vp.x, cursorY - vp.y
+	local function columnX(column)
+		return m_floor(labelWidth + column * columnWidth)
+	end
+	local function drawCell(column, y, size, color, value)
+		DrawString(columnX(column), y, "RIGHT_X", size, "VAR", color .. value)
+	end
+	local function consumeClick()
+		for index, event in pairs(inputEvents) do
+			if event.type == "KeyUp" and event.key == "LEFTBUTTON" then
+				inputEvents[index] = nil
+				return true
+			end
+		end
+		return false
+	end
+
+	SetViewport(vp.x, vp.y, vp.width, headerHeight)
+	SetDrawColor(1, 1, 1)
+	DrawString(left, 4, "LEFT", 20, "VAR", options.color .. options.title)
+	local collapseX = width - DrawStringWidth(14, "VAR", "Collapse all") - 18
+	local expandX = collapseX - DrawStringWidth(14, "VAR", "Expand all") - 18
+	local function drawExpandButton(x, buttonWidth, label, shouldExpand)
+		local hovered = cursorX >= x and cursorX < x + buttonWidth and cursorY >= 3 and cursorY < 23
+		if hovered and consumeClick() then
+			wipeTable(expanded)
+			if shouldExpand then
+				for _, row in ipairs(rows) do
+					if row.details and #row.details > 0 then
+						expanded[row.key] = true
+					end
+				end
+			end
+		end
+		SetDrawColor(hovered and 0.26 or 0.14, hovered and 0.30 or 0.14, hovered and 0.37 or 0.14)
+		DrawImage(nil, x, 3, buttonWidth, 20)
+		DrawString(x + 6, 6, "LEFT", 14, "VAR", "^7" .. label)
+	end
+	drawExpandButton(expandX, collapseX - expandX - 4, "Expand all", true)
+	drawExpandButton(collapseX, width - collapseX - 6, "Collapse all", false)
+
+	local primaryName = shortenDefenceLabel(StripEscapes(self:GetShortBuildName(self.primaryBuild.buildName)), 14, columnWidth * 2 - 6)
+	local compareName = shortenDefenceLabel(StripEscapes(compareEntry.label or "Compare Build"), 14, columnWidth * 2 - 6)
+	drawCell(2, 29, 14, colorCodes.POSITIVE, primaryName)
+	drawCell(4, 29, 14, colorCodes.WARNING, compareName)
+	DrawString(left, 51, "LEFT", 14, "VAR", "^7Component")
+	local headers = { "Value", "Running total", "Value", "Running total", "Value delta", "Total delta" }
+	for column, header in ipairs(headers) do
+		drawCell(column, 51, 13, "^7", shortenDefenceLabel(header, 13, columnWidth - 4))
+	end
+	SetDrawColor(0.5, 0.5, 0.5)
+	DrawImage(nil, 4, headerHeight - 2, width - 4, 1)
+
+	SetViewport(vp.x, vp.y + headerHeight, vp.width, contentHeight)
+	local drawY = -self.scrollY
+	local rowHeight, detailHeight, footerHeight = 22, 19, 26
+	local function drawRow(label, color, primaryValue, compareValue, primaryRunning, compareRunning, phase, size, height, highlight)
+		if drawY + height > 0 and drawY < contentHeight then
+			if highlight then
+				SetDrawColor(0.12, 0.14, 0.18)
+				DrawImage(nil, 4, drawY, width - 4, height - 1)
+			end
+			DrawString(left, drawY + 3, "LEFT", size, "VAR", color .. shortenDefenceLabel(label, size, labelWidth - left - 4))
+			if primaryValue then
+				local delta = primaryValue - compareValue
+				drawCell(1, drawY + 3, size, colorCodes.POSITIVE, formatDefenceValue(primaryValue, phase))
+				drawCell(3, drawY + 3, size, colorCodes.WARNING, formatDefenceValue(compareValue, phase))
+				drawCell(5, drawY + 3, size, defenceDeltaColor(delta), formatDefenceValue(delta, phase, true))
+			end
+			if primaryRunning then
+				local delta = primaryRunning - compareRunning
+				drawCell(2, drawY + 3, size, colorCodes.POSITIVE, formatDefenceValue(primaryRunning))
+				drawCell(4, drawY + 3, size, colorCodes.WARNING, formatDefenceValue(compareRunning))
+				drawCell(6, drawY + 3, size, defenceDeltaColor(delta), formatDefenceValue(delta, nil, true))
+			end
+			SetDrawColor(0.20, 0.20, 0.20)
+			DrawImage(nil, 4, drawY + height - 1, width - 4, 1)
+		end
+		drawY = drawY + height
+	end
+	for _, row in ipairs(rows) do
+		local hasDetails = row.details and #row.details > 0
+		local hovered = cursorX >= 4 and cursorX < width
+			and cursorY >= headerHeight and cursorY < vp.height
+			and cursorY - headerHeight >= drawY and cursorY - headerHeight < drawY + rowHeight
+		if hasDetails and hovered and consumeClick() then
+			expanded[row.key] = not expanded[row.key]
+		end
+		local prefix = hasDetails and (expanded[row.key] and "[-] " or "[+] ") or "    "
+		local phaseLabel = row.phase == "inc" and "Increased/reduced " or row.phase == "more" and "More/less " or row.phase == "total" and "Unscaled "
+		local label = prefix .. (phaseLabel or "") .. row.label .. " (" .. row.kind .. ")"
+		drawRow(label, "^7", row.primaryValue, row.compareValue, row.primaryTotal, row.compareTotal, row.phase, 14, rowHeight, hovered)
+		if hasDetails and expanded[row.key] then
+			for _, detail in ipairs(row.details) do
+				local detailLabel = "    - " .. detail.label .. " (" .. detail.kind .. ")"
+				drawRow(detailLabel, "^8", detail.primaryValue, detail.compareValue, nil, nil, detail.phase, 13, detailHeight)
+			end
+		end
+	end
+	local totalLabel = options.stat == "Armour" and "Total armour" or "Total energy shield"
+	drawRow(totalLabel, options.color, nil, nil, state.primaryTotal, state.compareTotal, nil, 15, footerHeight, true)
+
+	state.contentHeight = drawY + self.scrollY + 4
+	SetViewport()
 end
 
 -- ============================================================
