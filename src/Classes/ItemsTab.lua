@@ -31,6 +31,8 @@ local socketDropList = {
 
 local baseSlots = { "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Ring 3","Belt", "Charm 1", "Charm 2", "Charm 3", "Flask 1", "Flask 2", "Arm 1", "Arm 2", "Leg 1", "Leg 2" }
 
+local itemListSideOffset = 44
+
 local characterRuneSlotList = {
 	{ "Helmet Rune #1", "helmet", "Helmet Rune 1" },
 	{ "Body Armour Rune #1", "body armour", "Body Rune 1" },
@@ -213,6 +215,16 @@ function ItemsTabClass:ItemsTab(build)
 		t_insert(self.orderedSlots, slot)
 		self.slotOrder[slot.slotName] = #self.orderedSlots
 		t_insert(self.controls, slot)
+
+		local buyAnchor = slot.controls.noteButton or slot
+		local buyButton = new("ButtonControl"):ButtonControl({ "LEFT", buyAnchor, "RIGHT" }, { 2, 0, 16, 18 }, "B", function()
+			buySimilar.openPopup(self.items[slot.selItemId], slot.slotName, self.build)
+		end)
+		buyButton.shown = function()
+			return self.items[slot.selItemId] ~= nil
+		end
+		buyButton.tooltipText = "Buy similar to the equipped item."
+		t_insert(self.controls, buyButton)
 	end
 	local function addJewelSockets(parentSlot, shownFunc)
 		for i = 1, 6 do
@@ -372,7 +384,7 @@ function ItemsTabClass:ItemsTab(build)
 	if main.portraitMode then
 		self.controls.itemList = new("ItemListControl"):ItemListControl({ "TOPRIGHT", self.lastSlot, "BOTTOMRIGHT" }, { 0, 0, 360, 308 }, self, true)
 	else
-		self.controls.itemList = new("ItemListControl"):ItemListControl({ "TOPLEFT", self.controls.setManage, "TOPRIGHT" }, { 40, 20, 360, 308 }, self, true)
+		self.controls.itemList = new("ItemListControl"):ItemListControl({ "TOPLEFT", self.controls.setManage, "TOPRIGHT" }, { itemListSideOffset, 20, 360, 308 }, self, true)
 	end
 
 	-- Database selector
@@ -1579,7 +1591,7 @@ function ItemsTabClass:Draw(viewPort, inputEvents)
 	if main.portraitMode then
 		self.controls.itemList:SetAnchor("TOPRIGHT", self.lastSlot, "BOTTOMRIGHT", 0, 40)
 	else
-		self.controls.itemList:SetAnchor("TOPLEFT", self.controls.setManage, "TOPRIGHT", 40, 20)
+		self.controls.itemList:SetAnchor("TOPLEFT", self.controls.setManage, "TOPRIGHT", itemListSideOffset, 20)
 	end
 	self.controls.craftDisplayItem:SetAnchor("TOPLEFT", main.portraitMode and self.controls.setManage or self.controls.itemList, "TOPRIGHT", 20, main.portraitMode and 0 or -20)
 	self.anchorDisplayItem:SetAnchor("TOPLEFT", main.portraitMode and self.controls.setManage or self.controls.itemList, "TOPRIGHT", 20, main.portraitMode and 0)

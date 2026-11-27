@@ -515,9 +515,9 @@ function M.openPopup(item, slotName, primaryBuild)
 		ctrlY = ctrlY + math.max(rowHeight, fontSize*rows + 8)
 	end
 
-	-- Search button
+	-- URL actions
 	ctrlY = ctrlY + 8
-	controls.search = new("ButtonControl"):ButtonControl(nil, { 0, ctrlY, 110, 20 }, "Open URL", function()
+	controls.search = new("ButtonControl"):ButtonControl(nil, { -60, ctrlY, 110, 20 }, "Open URL", function()
 		Copy(uri)
 		OpenURL(uri)
 	end, nil)
@@ -525,6 +525,12 @@ function M.openPopup(item, slotName, primaryBuild)
 	controls.search.enabled = function()
 		return uri and uri ~= ""
 	end
+
+	controls.copyUrl = new("ButtonControl"):ButtonControl(nil, { 60, ctrlY, 110, 20 }, "Copy URL", function()
+		Copy(uri)
+	end, nil)
+	controls.copyUrl.tooltipText = "Copies the URL to the clipboard."
+	controls.copyUrl.enabled = controls.search.enabled
 
 	controls.close = new("ButtonControl"):ButtonControl(nil, { popupWidth / 2 - 50, ctrlY, 60, 20 }, "Close", function()
 		main:ClosePopup()
